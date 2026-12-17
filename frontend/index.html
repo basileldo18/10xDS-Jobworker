@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Azure Async Job PDF Upload POC</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="top-bar">
+      <div class="title-group">
+        <span class="eyebrow">Azure App Service POC &bull; Option 1</span>
+        <h1>Async Job PDF Upload Dashboard</h1>
+        <p class="subtitle">
+          <code>POST /upload</code> returns <code>202 Accepted</code> with a <code>job_id</code> immediately and polls <code>GET /jobs/{job_id}</code> until completion.
+        </p>
+      </div>
+      <div class="stats-strip">
+        <div class="stat-pill">
+          <span class="stat-label">Total</span>
+          <span class="stat-value" id="stat-total">0</span>
+        </div>
+        <div class="stat-pill stat-queued">
+          <span class="stat-label">Queued</span>
+          <span class="stat-value" id="stat-queued">0</span>
+        </div>
+        <div class="stat-pill stat-progress">
+          <span class="stat-label">Processing</span>
+          <span class="stat-value" id="stat-processing">0</span>
+        </div>
+        <div class="stat-pill stat-success">
+          <span class="stat-label">Completed</span>
+          <span class="stat-value" id="stat-completed">0</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="workspace-grid">
+      <div class="left-pane">
+        <form id="upload-form" class="card" novalidate>
+          <div class="card-title-row">
+            <h2>Upload Document</h2>
+          </div>
+
+          <div class="field">
+            <label for="backend-url">FastAPI Backend URL</label>
+            <input
+              type="url"
+              id="backend-url"
+              name="backendUrl"
+              placeholder="https://your-backend.azurewebsites.net"
+              required
+            />
+            <small class="hint">
+              Automatically defaults to this Web App's URL (<code>window.location.origin</code>).
+            </small>
+          </div>
+
+          <div class="field">
+            <label for="pdf-file">PDF Document</label>
+            <label class="file-picker" for="pdf-file">
+              <span class="file-button">Choose PDF</span>
+              <span class="file-name" id="file-name-text">No file selected</span>
+            </label>
+            <input
+              type="file"
+              id="pdf-file"
+              name="file"
+              accept=".pdf,application/pdf"
+              class="sr-only"
+              required
+            />
+          </div>
+
+          <div class="actions">
+            <button type="submit" id="submit-btn" class="btn-primary">Submit PDF</button>
+          </div>
+        </form>
+
+        <section id="result-panel" class="card hidden" aria-live="polite">
+          <div class="result-header">
+            <span id="status-badge" class="badge badge-progress">
+              <span class="dot"></span>
+              <span id="status-text">Processing</span>
+            </span>
+            <span id="elapsed-time" class="timer mono">00:00 (0s)</span>
+          </div>
+
+          <div class="progress-track" id="progress-track">
+            <div class="progress-fill" id="progress-fill"></div>
+          </div>
+
+          <div class="details">
+            <div class="row hidden" id="job-id-row">
+              <span class="label">Job ID</span>
+              <span id="active-job-id" class="value mono"></span>
+            </div>
+            <div class="row hidden" id="http-status-row">
+              <span class="label">HTTP Status</span>
+              <span id="http-status" class="value mono"></span>
+            </div>
+            <div class="row column hidden" id="response-row">
+              <span class="label" id="response-label">Job Payload</span>
+              <pre id="response-body" class="output"></pre>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <section class="card right-pane">
+        <div class="table-header">
+          <div>
+            <h2>Jobs Table</h2>
+            <p class="table-subtitle" id="polling-indicator">Idle</p>
+          </div>
+          <div class="lookup-bar">
+            <input
+              type="text"
+              id="lookup-job-id"
+              placeholder="Paste job_id to fetch status & result..."
+              aria-label="Lookup Job ID"
+            />
+            <button type="button" id="lookup-btn" class="btn-secondary">Check Job ID</button>
+            <button type="button" id="refresh-btn" class="btn-secondary">Refresh</button>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Job ID</th>
+                <th>File</th>
+                <th>Status</th>
+                <th>Elapsed</th>
+                <th>Result</th>
+              </tr>
+            </thead>
+            <tbody id="jobs-tbody">
+              <tr id="empty-row">
+                <td colspan="5" class="empty-cell">No jobs submitted yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
