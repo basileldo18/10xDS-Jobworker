@@ -10,10 +10,10 @@
   <div class="app-shell">
     <header class="top-bar">
       <div class="title-group">
-        <span class="eyebrow">Azure App Service POC &bull; Option 1</span>
+        <span class="eyebrow">Azure App Service POC &bull; Async 202 Pattern</span>
         <h1>Async Job Base64 Dashboard</h1>
         <p class="subtitle">
-          <code>POST /upload</code> accepts JSON Base64, waits in the FIFO queue (300s), and returns <code>200 OK</code> only after completion.
+          <code>POST /upload</code> accepts JSON Base64, queues the job in the FIFO worker, and immediately returns <code>202 Accepted</code> while the dashboard polls every 3s.
         </p>
       </div>
       <div class="stats-strip">

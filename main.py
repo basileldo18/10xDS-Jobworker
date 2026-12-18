@@ -42,7 +42,6 @@ DB_PATH = _default_db_path()
 
 job_queue: asyncio.Queue[tuple[str, str, int]] | None = None
 worker_task: asyncio.Task | None = None
-job_events: dict[str, asyncio.Event] = {}
 
 
 @contextmanager
@@ -144,9 +143,6 @@ async def process_job(job_id: str, filename: str, delay_seconds: int) -> None:
                 """,
                 ("failed", completed_at, str(exc), job_id),
             )
-    finally:
-        if ev := job_events.get(job_id):
-            ev.set()
 
 
 async def job_worker() -> None:
@@ -280,7 +276,7 @@ def decode_base64_payload(raw_value: str) -> bytes:
         raise HTTPException(status_code=400, detail="Invalid base64 input.") from exc
 
 
-@app.post("/upload", status_code=status.HTTP_200_OK)
+@app.post("/upload", status_code=status.HTTP_202_ACCEPTED)
 async def upload_base64(payload: UploadBase64Request):
     decoded = decode_base64_payload(payload.base64)
     size_bytes = len(decoded)
@@ -297,37 +293,28 @@ async def upload_base64(payload: UploadBase64Request):
             (job_id, filename, size_bytes, "queued", created_at),
         )
 
-    done_event = asyncio.Event()
-    job_events[job_id] = done_event
-
     assert job_queue is not None
     await job_queue.put((job_id, filename, PROCESSING_SECONDS))
 
     logger.info(
-        "[2/4 QUEUED]  job_id=%s | filename=%s | size=%d bytes | queue_size=%d (waiting for completion)",
+        "[2/4 QUEUED]  job_id=%s | filename=%s | size=%d bytes | queue_size=%d",
         job_id,
         filename,
         size_bytes,
         job_queue.qsize(),
     )
 
-    try:
-        await done_event.wait()
-    finally:
-        job_events.pop(job_id, None)
-
-    with get_db() as conn:
-        row = conn.execute(
-            "SELECT * FROM jobs WHERE job_id = ?", (job_id,)
-        ).fetchone()
-
-    if row is None:
-        raise HTTPException(status_code=500, detail="Job record missing after completion")
-
-    result = row_to_dict(row)
-    if result["status"] == "failed":
-        raise HTTPException(status_code=500, detail=result.get("error") or "Job failed")
-    return result
+    return {
+        "job_id": job_id,
+        "filename": filename,
+        "size_bytes": size_bytes,
+        "status": "queued",
+        "created_at": created_at,
+        "started_at": None,
+        "completed_at": None,
+        "result_message": None,
+        "error": None,
+    }
 
 
 @app.get("/jobs")

@@ -227,7 +227,10 @@ function syncTimers() {
   );
 
   if (hasActive) {
-    pollingIndicator.textContent = "Auto-polling disabled — click Refresh to update";
+    pollingIndicator.textContent = "Auto-checking status every 3s...";
+    if (pollTimer === null) {
+      pollTimer = setInterval(fetchJobs, POLL_INTERVAL_MS);
+    }
     if (tickTimer === null) {
       tickTimer = setInterval(() => {
         renderTable();
@@ -381,13 +384,13 @@ form.addEventListener("submit", async (event) => {
   const filename = filenameInput.value.trim() || "input.b64";
 
   submitBtn.disabled = true;
-  submitBtn.textContent = "Waiting for 5-min response...";
+  submitBtn.textContent = "Submitting...";
   isWaitingForUpload = true;
 
   const requestStart = Date.now();
   resultPanel.classList.remove("hidden");
   statusBadge.className = "badge badge-progress";
-  statusText.textContent = "Request in progress (waiting for response...)";
+  statusText.textContent = "Submitting to queue...";
   elapsedTimeEl.textContent = formatSeconds(0);
   progressTrack.classList.remove("hidden");
   progressFill.className = "progress-fill";
@@ -396,12 +399,6 @@ form.addEventListener("submit", async (event) => {
   httpStatusRow.classList.add("hidden");
   responseRow.classList.add("hidden");
   selectedJobId = null;
-
-  const waitTimer = setInterval(() => {
-    const secs = Math.floor((Date.now() - requestStart) / 1000);
-    elapsedTimeEl.textContent = formatSeconds(secs);
-    progressFill.style.width = `${Math.min(100, (secs / TARGET_DURATION_SECONDS) * 100).toFixed(1)}%`;
-  }, 500);
 
   try {
     const response = await fetch(`${baseUrl}/upload`, {
@@ -416,7 +413,6 @@ form.addEventListener("submit", async (event) => {
       }),
     });
 
-    clearInterval(waitTimer);
     isWaitingForUpload = false;
     const httpLabel = `${response.status} ${response.statusText}`.trim();
     const rawText = await response.text();
@@ -442,11 +438,11 @@ form.addEventListener("submit", async (event) => {
     lookupInput.value = parsed.job_id;
     showJobDetails(parsed, httpLabel);
     syncTimers();
+    setTimeout(fetchJobs, 500);
   } catch (error) {
-    clearInterval(waitTimer);
     isWaitingForUpload = false;
     showErrorBanner(
-      "Request failed / timed out",
+      "Request failed",
       error && error.message ? `${error.name || "Error"}: ${error.message}` : String(error)
     );
     elapsedTimeEl.textContent = formatSeconds(Math.floor((Date.now() - requestStart) / 1000));
