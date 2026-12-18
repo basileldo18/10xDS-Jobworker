@@ -1,6 +1,6 @@
 import requests
 
-url = "https://cordell-subchorioid-nobly.ngrok-free.dev/upload"
+url = "https://one0xds-jobworker.onrender.com/upload"
 payload = {
     "base64": "SGVsbG8gd29ybGQh",
     "filename": "sample.txt",

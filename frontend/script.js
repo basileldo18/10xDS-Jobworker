@@ -227,10 +227,7 @@ function syncTimers() {
   );
 
   if (hasActive) {
-    pollingIndicator.textContent = "Auto-checking status every 3s...";
-    if (pollTimer === null) {
-      pollTimer = setInterval(fetchJobs, POLL_INTERVAL_MS);
-    }
+    pollingIndicator.textContent = "Auto-polling disabled — click Refresh to update";
     if (tickTimer === null) {
       tickTimer = setInterval(() => {
         renderTable();
@@ -405,9 +402,6 @@ form.addEventListener("submit", async (event) => {
     elapsedTimeEl.textContent = formatSeconds(secs);
     progressFill.style.width = `${Math.min(100, (secs / TARGET_DURATION_SECONDS) * 100).toFixed(1)}%`;
   }, 500);
-
-  // Refresh the Jobs Table shortly after submitting so the queued row appears live.
-  setTimeout(fetchJobs, 500);
 
   try {
     const response = await fetch(`${baseUrl}/upload`, {
