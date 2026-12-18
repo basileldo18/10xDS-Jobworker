@@ -17,10 +17,18 @@ azure-job-poc/
 
 ## How It Works
 
-1. `POST /upload` saves the job in SQLite (`jobs.db`) with `status = "queued"`, pushes it onto an `asyncio.Queue`, and immediately returns `202 Accepted` with a short `job_id` (e.g., `job-a1b2c3`).
+1. `POST /upload` accepts a JSON body (`{"base64": "...", "filename": "optional"}`), validates and decodes the Base64 input, saves the job in SQLite (`jobs.db`) with `status = "queued"`, pushes it onto an `asyncio.Queue`, and immediately returns `202 Accepted` with a short `job_id` (e.g., `job-a1b2c3`).
 2. A single background worker (`job_worker`) processes **one job at a time** in FIFO order (`queued` -> `processing` -> `completed`), waiting 300 seconds (5 minutes) per job.
 3. FastAPI serves `frontend/` directly at `/`, so the UI and API share the same origin (`window.location.origin`) with no CORS configuration needed.
-4. The frontend polls `GET /jobs` every 3 seconds while any job is `queued` or `processing`, and lets you click or paste any `job_id` (`GET /jobs/{job_id}`).
+4. The frontend polls `GET /jobs` every 3 seconds while any job is `queued` or `processing`, and lets you click any row or paste any `job_id` (`GET /jobs/{job_id}`) to view its JSON metadata.
+
+### Example API Request
+
+```bash
+curl -X POST "http://localhost:8000/upload" \
+  -H "Content-Type: application/json" \
+  -d '{"filename": "sample.txt", "base64": "SGVsbG8gd29ybGQh"}'
+```
 
 ## Run Locally (1 Command)
 

@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import binascii
 import logging
 import os
 import sqlite3
@@ -7,9 +9,13 @@ from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, UploadFile, status
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 logging.basicConfig(
     level=logging.INFO,
@@ -36,6 +42,7 @@ DB_PATH = _default_db_path()
 
 job_queue: asyncio.Queue[tuple[str, str, int]] | None = None
 worker_task: asyncio.Task | None = None
+job_events: dict[str, asyncio.Event] = {}
 
 
 @contextmanager
@@ -94,10 +101,9 @@ async def process_job(job_id: str, filename: str, delay_seconds: int) -> None:
         )
 
     logger.info(
-        "Job %s started for %s at %s (waiting %ds)",
+        "[3/4 STARTED] job_id=%s | filename=%s | waiting=%ds",
         job_id,
         filename,
-        started_at,
         delay_seconds,
     )
 
@@ -119,7 +125,11 @@ async def process_job(job_id: str, filename: str, delay_seconds: int) -> None:
                 """,
                 ("completed", completed_at, message, job_id),
             )
-        logger.info("Job %s completed at %s", job_id, completed_at)
+        logger.info(
+            "[4/4 DONE]    job_id=%s | status=completed | result=%s",
+            job_id,
+            message,
+        )
     except asyncio.CancelledError:
         raise
     except Exception as exc:
@@ -134,6 +144,9 @@ async def process_job(job_id: str, filename: str, delay_seconds: int) -> None:
                 """,
                 ("failed", completed_at, str(exc), job_id),
             )
+    finally:
+        if ev := job_events.get(job_id):
+            ev.set()
 
 
 async def job_worker() -> None:
@@ -187,7 +200,44 @@ async def lifespan(_app: FastAPI):
                 pass
 
 
+class LoggingRoute(APIRoute):
+    """Log incoming request bodies for POST/PUT/PATCH routes before validation."""
+
+    def get_route_handler(self):
+        original_route_handler = super().get_route_handler()
+
+        async def custom_route_handler(request: Request):
+            if request.method in ("POST", "PUT", "PATCH"):
+                body_bytes = await request.body()
+                preview = body_bytes.decode("utf-8", errors="replace")
+                if len(preview) > 2000:
+                    preview = f"{preview[:2000]}... [truncated, total {len(body_bytes)} bytes]"
+                logger.info(
+                    "[1/4 REQUEST] %s %s | client=%s | content_type=%s | body=%s",
+                    request.method,
+                    request.url.path,
+                    request.client.host if request.client else "unknown",
+                    request.headers.get("content-type", ""),
+                    preview,
+                )
+            return await original_route_handler(request)
+
+        return custom_route_handler
+
+
 app = FastAPI(title="Azure Async Job POC (Single Web App)", lifespan=lifespan)
+app.router.route_class = LoggingRoute
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    logger.warning(
+        "Validation error (422) on %s %s | errors=%s",
+        request.method,
+        request.url.path,
+        exc.errors(),
+    )
+    return JSONResponse(status_code=422, content={"detail": exc.errors()})
 
 raw_origins = os.getenv("ALLOWED_ORIGINS", "*").strip()
 allowed_origins = (
@@ -213,16 +263,28 @@ async def health():
     }
 
 
-@app.post("/upload", status_code=status.HTTP_202_ACCEPTED)
-async def upload_pdf(file: UploadFile = File(...)):
-    filename = file.filename or "unknown"
-    content_type = file.content_type or ""
+class UploadBase64Request(BaseModel):
+    base64: str = Field(..., min_length=1, description="Base64-encoded content (raw or data URL)")
+    filename: str = Field(default="input.b64", min_length=1, description="Optional label or filename")
 
-    if not filename.lower().endswith(".pdf") and content_type != "application/pdf":
-        raise HTTPException(status_code=400, detail="Only PDF files are allowed.")
 
-    contents = await file.read()
-    size_bytes = len(contents)
+def decode_base64_payload(raw_value: str) -> bytes:
+    cleaned = raw_value.strip()
+    if cleaned.startswith("data:") and "," in cleaned:
+        cleaned = cleaned.split(",", 1)[1].strip()
+    if not cleaned:
+        raise HTTPException(status_code=400, detail="Base64 input cannot be empty.")
+    try:
+        return base64.b64decode(cleaned, validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise HTTPException(status_code=400, detail="Invalid base64 input.") from exc
+
+
+@app.post("/upload", status_code=status.HTTP_200_OK)
+async def upload_base64(payload: UploadBase64Request):
+    decoded = decode_base64_payload(payload.base64)
+    size_bytes = len(decoded)
+    filename = payload.filename.strip() or "input.b64"
     job_id = f"job-{uuid.uuid4().hex[:6]}"
     created_at = datetime.now(timezone.utc).isoformat()
 
@@ -235,28 +297,37 @@ async def upload_pdf(file: UploadFile = File(...)):
             (job_id, filename, size_bytes, "queued", created_at),
         )
 
+    done_event = asyncio.Event()
+    job_events[job_id] = done_event
+
     assert job_queue is not None
     await job_queue.put((job_id, filename, PROCESSING_SECONDS))
 
     logger.info(
-        "Queued job %s | filename=%s | size_bytes=%d | created_at=%s",
+        "[2/4 QUEUED]  job_id=%s | filename=%s | size=%d bytes | queue_size=%d (waiting for completion)",
         job_id,
         filename,
         size_bytes,
-        created_at,
+        job_queue.qsize(),
     )
 
-    return {
-        "job_id": job_id,
-        "filename": filename,
-        "size_bytes": size_bytes,
-        "status": "queued",
-        "created_at": created_at,
-        "started_at": None,
-        "completed_at": None,
-        "result_message": None,
-        "error": None,
-    }
+    try:
+        await done_event.wait()
+    finally:
+        job_events.pop(job_id, None)
+
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT * FROM jobs WHERE job_id = ?", (job_id,)
+        ).fetchone()
+
+    if row is None:
+        raise HTTPException(status_code=500, detail="Job record missing after completion")
+
+    result = row_to_dict(row)
+    if result["status"] == "failed":
+        raise HTTPException(status_code=500, detail=result.get("error") or "Job failed")
+    return result
 
 
 @app.get("/jobs")
@@ -279,6 +350,14 @@ async def get_job(job_id: str):
     return row_to_dict(row)
 
 
+class SafeStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope):
+        try:
+            return await super().get_response(path, scope)
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail="Not found") from exc
+
+
 # Mount frontend last so API routes (/health, /upload, /jobs) take precedence.
-app.mount("/", StaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
+app.mount("/", SafeStaticFiles(directory=str(FRONTEND_DIR), html=True), name="frontend")
 

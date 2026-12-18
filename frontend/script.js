@@ -5,9 +5,12 @@ const TARGET_DURATION_SECONDS = 300;
 
 const form = document.getElementById("upload-form");
 const backendUrlInput = document.getElementById("backend-url");
-const fileInput = document.getElementById("pdf-file");
-const fileNameText = document.getElementById("file-name-text");
+const filenameInput = document.getElementById("input-filename");
+const base64Input = document.getElementById("base64-input");
+const sampleBtn = document.getElementById("sample-btn");
 const submitBtn = document.getElementById("submit-btn");
+
+const NGROK_HEADERS = { "ngrok-skip-browser-warning": "true" };
 
 const statTotalEl = document.getElementById("stat-total");
 const statQueuedEl = document.getElementById("stat-queued");
@@ -41,6 +44,7 @@ let selectedJobId = null;
 let lastHttpStatus = "";
 let pollTimer = null;
 let tickTimer = null;
+let isWaitingForUpload = false;
 
 function getBaseUrl() {
   return backendUrlInput.value.trim().replace(/\/+$/, "");
@@ -258,12 +262,16 @@ async function fetchJobs() {
   if (!baseUrl) return;
 
   try {
-    const response = await fetch(`${baseUrl}/jobs`);
+    const response = await fetch(`${baseUrl}/jobs`, {
+      headers: NGROK_HEADERS,
+    });
     if (!response.ok) return;
     const data = await response.json();
     jobs = Array.isArray(data.jobs) ? data.jobs : [];
 
-    if (!selectedJobId && jobs.length > 0) {
+    if (isWaitingForUpload) {
+      renderTable();
+    } else if (!selectedJobId && jobs.length > 0) {
       showJobDetails(jobs[0], `${response.status} ${response.statusText}`.trim());
     } else if (selectedJobId) {
       const updated = jobs.find((j) => j.job_id === selectedJobId);
@@ -293,7 +301,9 @@ async function fetchSingleJob(jobId) {
   }
 
   try {
-    const response = await fetch(`${baseUrl}/jobs/${encodeURIComponent(jobId)}`);
+    const response = await fetch(`${baseUrl}/jobs/${encodeURIComponent(jobId)}`, {
+      headers: NGROK_HEADERS,
+    });
     const httpLabel = `${response.status} ${response.statusText}`.trim();
     const rawText = await response.text();
     let parsed = null;
@@ -329,15 +339,11 @@ async function fetchSingleJob(jobId) {
   }
 }
 
-fileInput.addEventListener("change", () => {
-  const file = fileInput.files[0];
-  if (file) {
-    fileNameText.textContent = `${file.name} (${formatBytes(file.size)})`;
-    fileNameText.classList.add("selected");
-  } else {
-    fileNameText.textContent = "No file selected";
-    fileNameText.classList.remove("selected");
+sampleBtn.addEventListener("click", () => {
+  if (!filenameInput.value.trim()) {
+    filenameInput.value = "sample.txt";
   }
+  base64Input.value = btoa("Hello from 10xDS Azure Job POC!");
 });
 
 jobsTbody.addEventListener("click", (event) => {
@@ -363,9 +369,9 @@ refreshBtn.addEventListener("click", () => {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
 
-  const file = fileInput.files[0];
-  if (!file) {
-    showErrorBanner("Validation error", "Please select a PDF file before submitting.");
+  const base64Value = base64Input.value.trim();
+  if (!base64Value) {
+    showErrorBanner("Validation error", "Please enter a Base64 string before submitting.");
     return;
   }
 
@@ -375,18 +381,49 @@ form.addEventListener("submit", async (event) => {
     return;
   }
 
-  const formData = new FormData();
-  formData.append("file", file);
+  const filename = filenameInput.value.trim() || "input.b64";
 
   submitBtn.disabled = true;
-  submitBtn.textContent = "Uploading...";
+  submitBtn.textContent = "Waiting for 5-min response...";
+  isWaitingForUpload = true;
+
+  const requestStart = Date.now();
+  resultPanel.classList.remove("hidden");
+  statusBadge.className = "badge badge-progress";
+  statusText.textContent = "Request in progress (waiting for response...)";
+  elapsedTimeEl.textContent = formatSeconds(0);
+  progressTrack.classList.remove("hidden");
+  progressFill.className = "progress-fill";
+  progressFill.style.width = "0%";
+  jobIdRow.classList.add("hidden");
+  httpStatusRow.classList.add("hidden");
+  responseRow.classList.add("hidden");
+  selectedJobId = null;
+
+  const waitTimer = setInterval(() => {
+    const secs = Math.floor((Date.now() - requestStart) / 1000);
+    elapsedTimeEl.textContent = formatSeconds(secs);
+    progressFill.style.width = `${Math.min(100, (secs / TARGET_DURATION_SECONDS) * 100).toFixed(1)}%`;
+  }, 500);
+
+  // Refresh the Jobs Table shortly after submitting so the queued row appears live.
+  setTimeout(fetchJobs, 500);
 
   try {
     const response = await fetch(`${baseUrl}/upload`, {
       method: "POST",
-      body: formData,
+      headers: {
+        "Content-Type": "application/json",
+        ...NGROK_HEADERS,
+      },
+      body: JSON.stringify({
+        filename,
+        base64: base64Value,
+      }),
     });
 
+    clearInterval(waitTimer);
+    isWaitingForUpload = false;
     const httpLabel = `${response.status} ${response.statusText}`.trim();
     const rawText = await response.text();
     let parsed = null;
@@ -398,10 +435,12 @@ form.addEventListener("submit", async (event) => {
 
     if (!response.ok || !parsed || !parsed.job_id) {
       showErrorBanner(
-        "Upload failed",
+        "Request failed (HTTP error)",
         parsed ? JSON.stringify(parsed, null, 2) : rawText || "Upload failed",
         httpLabel
       );
+      elapsedTimeEl.textContent = formatSeconds(Math.floor((Date.now() - requestStart) / 1000));
+      fetchJobs();
       return;
     }
 
@@ -410,13 +449,18 @@ form.addEventListener("submit", async (event) => {
     showJobDetails(parsed, httpLabel);
     syncTimers();
   } catch (error) {
+    clearInterval(waitTimer);
+    isWaitingForUpload = false;
     showErrorBanner(
-      "Network error",
+      "Request failed / timed out",
       error && error.message ? `${error.name || "Error"}: ${error.message}` : String(error)
     );
+    elapsedTimeEl.textContent = formatSeconds(Math.floor((Date.now() - requestStart) / 1000));
+    fetchJobs();
   } finally {
+    isWaitingForUpload = false;
     submitBtn.disabled = false;
-    submitBtn.textContent = "Submit PDF";
+    submitBtn.textContent = "Submit Base64";
   }
 });
 

@@ -175,6 +175,8 @@ h2 {
 }
 
 .field input[type="url"],
+.field input[type="text"],
+.field textarea,
 .lookup-bar input[type="text"] {
   width: 100%;
   padding: 9px 12px;
@@ -186,11 +188,56 @@ h2 {
   transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
+.field textarea {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.82rem;
+  resize: vertical;
+  min-height: 110px;
+}
+
 .field input[type="url"]:focus,
+.field input[type="text"]:focus,
+.field textarea:focus,
 .lookup-bar input[type="text"]:focus {
   outline: none;
   border-color: #2563eb;
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+.label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.label-row label {
+  font-weight: 600;
+  font-size: 0.88rem;
+  color: #1e293b;
+  margin: 0;
+}
+
+.optional {
+  font-weight: 400;
+  color: #64748b;
+  font-size: 0.8rem;
+}
+
+.btn-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #2563eb;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.btn-link:hover {
+  background: none;
+  color: #1d4ed8;
+  text-decoration: underline;
 }
 
 .hint {
