@@ -1,6 +1,7 @@
+import os
 import requests
 
-url = "https://one0xds-jobworker.onrender.com/upload"
+url = os.getenv("UPLOAD_URL", "http://localhost:8000/upload")
 payload = {
     "base64": "SGVsbG8gd29ybGQh",
     "filename": "sample.txt",
